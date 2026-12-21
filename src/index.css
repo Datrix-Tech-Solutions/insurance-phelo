@@ -276,12 +276,6 @@
     letter-spacing: 0 !important;
   }
 
-  /* Responsive typography adjustments */
-  @media (max-width: 640px) {
-    html {
-      font-size: 13px;
-    }
-  }
 }
 
 @layer components {

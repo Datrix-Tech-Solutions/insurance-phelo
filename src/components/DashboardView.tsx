@@ -268,7 +268,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       variants={itemVariants}
       onClick={() => onNavigateTab?.(target)}
       aria-label={`Open ${title}`}
-      className={`${CARD} ${FOCUS} relative flex w-full cursor-pointer flex-col items-start justify-between gap-3 p-5 text-left`}
+      className={`${CARD} ${FOCUS} relative flex w-full cursor-pointer flex-col items-start justify-between gap-3 p-4 sm:p-5 text-left`}
     >
       <div className="flex w-full min-w-0 items-start justify-between gap-3">
         <h3 className={`${OVERLINE} truncate pt-1.5`}>{title}</h3>
@@ -398,7 +398,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               type="button"
               onClick={() => onNavigateTab?.('reports-production')}
               aria-label="Open production report"
-              className={`${CARD} ${FOCUS} flex min-h-[280px] min-w-0 w-full cursor-pointer flex-col justify-between p-5 text-left xl:order-1 xl:min-h-0`}
+              className={`${CARD} ${FOCUS} flex min-h-[280px] min-w-0 w-full cursor-pointer flex-col justify-between p-4 text-left sm:p-5 xl:order-1 xl:min-h-0`}
             >
               <div>
                 <div className="mb-1 flex items-start justify-between gap-2">
@@ -420,8 +420,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               {/* Radial goal summary with the existing live totals */}
-              <div className="my-3 flex items-center gap-5 py-1">
-                <div className="relative h-[132px] w-[132px] shrink-0">
+              <div className="my-3 flex flex-col items-center gap-4 py-1 sm:flex-row sm:gap-5">
+                <div className="relative h-[112px] w-[112px] shrink-0 sm:h-[132px] sm:w-[132px]">
                   <svg viewBox="0 0 148 148" className="h-full w-full -rotate-90">
                     <defs>
                       <linearGradient id="sbGoalGrad" x1="0" y1="0" x2="1" y2="1">
@@ -451,7 +451,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                   </div>
                 </div>
-                <div className="min-w-0 flex-1">
+                <div className="w-full min-w-0 flex-1 sm:w-auto">
                   <div className="flex items-center justify-between gap-2.5 border-b border-dashed border-[#e7ebf0] py-2.5">
                     <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#67788f]">Realized</span>
                     <strong className="truncate text-[15px] font-bold text-[#087a56] tabular-nums">GH¢{formatDashboardValue(realizedGrossCommission)}</strong>
@@ -468,7 +468,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               {/* Progress visualizer block */}
-              <div className="relative z-10 -translate-y-2 ml-auto block w-full min-w-0 max-w-[260px] shrink-0">
+              <div className="relative z-10 ml-0 block w-full min-w-0 max-w-none shrink-0 sm:-translate-y-2 sm:ml-auto sm:max-w-[260px]">
                 <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#67788f]">
                   <span>Revenue goal progress</span>
                   <b className="shrink-0 font-bold text-[#0b1526] tabular-nums">{hasRevenueGoal ? `${goalPctDisplay}%` : 'No target'}</b>
@@ -487,7 +487,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
 
             {/* Brokerage Performance Chart */}
-            <div className={`${CARD} flex min-h-[280px] flex-col justify-between p-5 xl:order-2 xl:min-h-0`}>
+            <div className={`${CARD} flex min-h-[280px] flex-col justify-between p-4 sm:p-5 xl:order-2 xl:min-h-0`}>
               <div className="flex items-start justify-between gap-2">
                 <button
                   type="button"
@@ -531,9 +531,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               {/* Chart Visualizer Area */}
-              <div className="relative my-2 h-32 min-h-0 flex-1">
+              <div className="relative my-2 min-h-[250px] flex-1 sm:h-32 sm:min-h-0">
                 {brokerageChartMode === 'donut' ? (
-                  <div className="flex h-full w-full items-center justify-between gap-4">
+                  <div className="flex h-full w-full flex-col-reverse items-center justify-between gap-3 sm:flex-row sm:gap-4">
                     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <div className="flex items-center gap-2.5 rounded-xl border border-[#eef1f5] bg-[#fbfcfe] px-3 py-2">
                         <span className="h-2 w-2 shrink-0 rounded-[3px] bg-[#0e9f6e]" />
@@ -558,7 +558,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
                     </div>
-                    <div className="relative flex h-full aspect-square max-h-36 shrink-0 items-center justify-center">
+                    <div className="relative flex h-24 w-24 shrink-0 items-center justify-center sm:h-full sm:w-auto sm:aspect-square sm:max-h-36">
                       <svg viewBox="0 0 138 138" className="h-full w-full -rotate-90">
                         <defs>
                           <linearGradient id="sbSettleGrad" x1="0" y1="0" x2="1" y2="1">
