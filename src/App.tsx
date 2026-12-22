@@ -11,6 +11,7 @@ declare global {
 }
 
 import { AccountAccessError, getDatabaseRecords, saveToDb } from './database';
+import { apiUrl } from './apiUrl';
 import { auth, onAuthStateChanged, signOut, type AuthUser as User } from './supabase';
 import { LoginView } from './components/LoginView';
 import { Sidebar } from './components/Sidebar';
@@ -112,6 +113,9 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [accountAccessError, setAccountAccessError] = useState<AccountAccessError | null>(null);
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceCreating, setWorkspaceCreating] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(() => {
     const savedTab = window.localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
     return savedTab && PERSISTED_APP_TABS.has(savedTab) ? savedTab : 'dashboard';
@@ -386,11 +390,39 @@ export default function App() {
   }
 
   if (accountAccessError) {
+    const createWorkspace = async (event: React.FormEvent) => {
+      event.preventDefault();
+      if (!user || workspaceCreating) return;
+      setWorkspaceCreating(true);
+      setWorkspaceError('');
+      try {
+        const response = await fetch(apiUrl('/api/tenants'), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: workspaceName, displayName: user.displayName || '' }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Could not create the workspace.');
+        setLoading(true);
+        setAccountAccessError(null);
+      } catch (error) {
+        setWorkspaceError(error instanceof Error ? error.message : 'Could not create the workspace.');
+      } finally {
+        setWorkspaceCreating(false);
+      }
+    };
+
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
       <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-xl shadow-slate-900/5 sm:p-9" role="alert">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700"><ShieldAlert className="h-7 w-7" /></div>
         <h1 className="mt-5 text-xl font-semibold text-slate-900">InsurePhelo access needs attention</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">{accountAccessError.message}</p>
+        {accountAccessError.code === 'TENANT_REQUIRED' && <form onSubmit={createWorkspace} className="mt-6 space-y-3 text-left">
+          <label htmlFor="workspace-name" className="block text-sm font-medium text-slate-700">Brokerage workspace name</label>
+          <input id="workspace-name" required minLength={2} maxLength={80} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} placeholder="Example Insurance Brokers" className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/15" />
+          {workspaceError && <p className="text-sm text-rose-600" role="alert">{workspaceError}</p>}
+          <button type="submit" disabled={workspaceCreating} className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-wait disabled:opacity-60">{workspaceCreating ? 'Creating workspace…' : 'Create workspace'}</button>
+        </form>}
         <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
           <button type="button" onClick={() => { setLoading(true); setAccountAccessError(null); }} className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">Retry access</button>
           <button type="button" onClick={() => void signOut(auth)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700">Sign out</button>

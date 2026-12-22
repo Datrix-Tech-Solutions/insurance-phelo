@@ -66,6 +66,9 @@ export function onAuthStateChanged(_auth: typeof auth, callback: (user: AuthUser
 export const signInWithEmailAndPassword = (_auth: typeof auth, email: string, password: string) =>
   supabase.auth.signInWithPassword({ email, password });
 
+export const createAccountWithEmailAndPassword = (_auth: typeof auth, email: string, password: string) =>
+  supabase.auth.signUp({ email, password });
+
 export const sendPasswordResetEmail = (_auth: typeof auth, email: string) =>
   supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` });
 

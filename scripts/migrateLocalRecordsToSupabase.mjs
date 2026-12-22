@@ -9,10 +9,15 @@ const source = new PrismaClient({ datasources: { db: { url: sourceUrl } } });
 const destination = new PrismaClient();
 
 try {
-  const records = await source.appRecord.findMany({ orderBy: [{ collection: 'asc' }, { id: 'asc' }] });
+  await destination.tenant.upsert({
+    where: { id: 'default' },
+    create: { id: 'default', name: 'InsurePhelo', slug: 'insurephelo' },
+    update: {},
+  });
+  const records = await source.$queryRaw`SELECT "collection", "id", "data", "createdAt", "updatedAt" FROM "AppRecord" ORDER BY "collection" ASC, "id" ASC`;
   const before = await destination.appRecord.count();
   const copied = await destination.appRecord.createMany({
-    data: records.map(({ collection, id, data, createdAt, updatedAt }) => ({ collection, id, data, createdAt, updatedAt })),
+    data: records.map(({ collection, id, data, createdAt, updatedAt }) => ({ tenantId: 'default', collection, id, data, createdAt, updatedAt })),
     skipDuplicates: true,
   });
 
@@ -20,7 +25,7 @@ try {
   let verified = 0;
   for (let offset = 0; offset < sourceKeys.length; offset += 250) {
     const batch = sourceKeys.slice(offset, offset + 250);
-    verified += await destination.appRecord.count({ where: { OR: batch } });
+    verified += await destination.appRecord.count({ where: { tenantId: 'default', OR: batch } });
   }
   const after = await destination.appRecord.count();
   if (verified !== records.length) {
