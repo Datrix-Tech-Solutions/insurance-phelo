@@ -16,7 +16,6 @@
     "test:watch": "vitest",
     "test:integration": "vitest run tests/api",
     "db:generate": "prisma generate",
-    "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:migrate:supabase": "node scripts/migrateLocalRecordsToSupabase.mjs",

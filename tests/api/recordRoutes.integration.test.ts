@@ -21,24 +21,6 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
     const { PrismaClient } = await import('@prisma/client');
     prisma = new PrismaClient();
     await prisma.$connect();
-    await prisma.tenant.upsert({
-      where: { id: 'default' },
-      create: { id: 'default', name: 'Test workspace', slug: 'test-workspace' },
-      update: {},
-    });
-    await prisma.tenantMembership.upsert({
-      where: { email: 'audit-test@example.test' },
-      create: { tenantId: 'default', userId: 'audit-test-user', email: 'audit-test@example.test' },
-      update: { tenantId: 'default', userId: 'audit-test-user' },
-    });
-    await prisma.appRecord.upsert({
-      where: { tenantId_collection_id: { tenantId: 'default', collection: 'users', id: 'fixture-audit-user' } },
-      create: {
-        tenantId: 'default', collection: 'users', id: 'fixture-audit-user',
-        data: { id: 'fixture-audit-user', email: 'audit-test@example.test', name: 'Audit User', roleId: 'role-admin', roleIds: ['role-admin'], status: 'Active' },
-      },
-      update: { data: { id: 'fixture-audit-user', email: 'audit-test@example.test', name: 'Audit User', roleId: 'role-admin', roleIds: ['role-admin'], status: 'Active' } },
-    });
 
     const app = express();
     app.use(express.json());
@@ -118,8 +100,8 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
   });
 
   it('rejects policy creation with missing references and duplicate policy numbers', async () => {
-    await prisma.appRecord.create({ data: { tenantId: 'default', collection: 'clients', id: `${auditPrefix}client-policy`, data: { id: `${auditPrefix}client-policy`, companyName: 'Audit Client' } } });
-    await prisma.appRecord.create({ data: { tenantId: 'default', collection: 'insurance_companies', id: `${auditPrefix}insurer`, data: { id: `${auditPrefix}insurer`, name: 'Audit Insurer', status: 'Active' } } });
+    await prisma.appRecord.create({ data: { collection: 'clients', id: `${auditPrefix}client-policy`, data: { id: `${auditPrefix}client-policy`, companyName: 'Audit Client' } } });
+    await prisma.appRecord.create({ data: { collection: 'insurance_companies', id: `${auditPrefix}insurer`, data: { id: `${auditPrefix}insurer`, name: 'Audit Insurer', status: 'Active' } } });
     const record = {
       policyNumber: 'POL-AUDIT-UNIQUE', clientId: `${auditPrefix}client-policy`, insuranceCompany: 'Audit Insurer',
       annualPremium: 1000, coverageLimit: '100000', nicCharges: 15,
@@ -138,10 +120,10 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
   it('rejects claims with broken client-policy relationships, unpaid policies, or invalid amounts', async () => {
     const clientId = `${auditPrefix}claim-client`;
     const policyId = `${auditPrefix}claim-policy`;
-    await prisma.appRecord.create({ data: { tenantId: 'default', collection: 'clients', id: clientId, data: { id: clientId, companyName: 'Audit Client' } } });
+    await prisma.appRecord.create({ data: { collection: 'clients', id: clientId, data: { id: clientId, companyName: 'Audit Client' } } });
     await prisma.appRecord.create({
       data: {
-        tenantId: 'default', collection: 'policies', id: policyId,
+        collection: 'policies', id: policyId,
         data: { id: policyId, clientId, policyNumber: 'POL-CLAIM-AUDIT', status: 'Active', paymentStatus: 'Paid', annualPremium: 1000, coverageLimit: '10000', effectiveDate: '2026-01-01', expirationDate: '2027-01-01' },
       },
     });
@@ -161,7 +143,7 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
     await api(`/api/records/clients/${auditPrefix}delete`, { method: 'PUT', body: JSON.stringify({ name: 'Delete me' }) }, 'valid-test-token');
     const deleted = await api(`/api/records/clients/${auditPrefix}delete`, { method: 'DELETE' }, 'valid-test-token');
     expect(deleted.response.status).toBe(204);
-    expect(await prisma.appRecord.findUnique({ where: { tenantId_collection_id: { tenantId: 'default', collection: 'clients', id: `${auditPrefix}delete` } } })).toBeNull();
+    expect(await prisma.appRecord.findUnique({ where: { collection_id: { collection: 'clients', id: `${auditPrefix}delete` } } })).toBeNull();
   });
 
   it('returns only pending reminders newest first and persists read state', async () => {
@@ -170,7 +152,7 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
       { id: `${auditPrefix}rem-new`, title: 'Newer', status: 'Overdue', scheduledDate: '2026-02-01' },
       { id: `${auditPrefix}rem-sent`, title: 'Sent', status: 'Sent', scheduledDate: '2026-03-01' },
     ];
-    await prisma.appRecord.createMany({ data: reminders.map((data) => ({ tenantId: 'default', collection: 'reminders', id: data.id, data })) });
+    await prisma.appRecord.createMany({ data: reminders.map((data) => ({ collection: 'reminders', id: data.id, data })) });
     const list = await api('/api/support/reminders', {}, 'valid-test-token');
     expect(list.response.status).toBe(200);
     expect(list.data.reminders.map((item: { id: string }) => item.id)).toEqual([`${auditPrefix}rem-new`, `${auditPrefix}rem-old`]);
@@ -178,7 +160,7 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
 
     const updated = await api(`/api/support/reminders/${auditPrefix}rem-new/read`, { method: 'PATCH' }, 'valid-test-token');
     expect(updated.response.status).toBe(200);
-    const stored = await prisma.appRecord.findUnique({ where: { tenantId_collection_id: { tenantId: 'default', collection: 'reminders', id: `${auditPrefix}rem-new` } } });
+    const stored = await prisma.appRecord.findUnique({ where: { collection_id: { collection: 'reminders', id: `${auditPrefix}rem-new` } } });
     expect(stored?.data).toMatchObject({ read: true });
   });
 
@@ -189,7 +171,7 @@ describe('authenticated record API (dedicated PostgreSQL test database)', () => 
     const submitted = await api('/api/support/feedback', { method: 'POST', body: JSON.stringify({ rating: 5, comment: 'Useful workflow.' }) }, 'valid-test-token');
     expect(submitted.response.status).toBe(201);
     expect(submitted.data.message).toBe('Thanks for your feedback!');
-    const feedback = await prisma.appRecord.findFirst({ where: { tenantId: 'default', collection: 'support_feedback' } });
+    const feedback = await prisma.appRecord.findFirst({ where: { collection: 'support_feedback' } });
     expect(feedback?.data).toMatchObject({ userId: 'audit-test-user', rating: 5, comment: 'Useful workflow.' });
     const records = await api('/api/records', {}, 'valid-test-token');
     expect(records.data.support_feedback).toBeUndefined();

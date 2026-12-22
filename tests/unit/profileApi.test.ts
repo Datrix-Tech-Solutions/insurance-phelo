@@ -1,31 +1,28 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createRecordRouter } from '../../src/api/recordRoutes';
 
-type StoredRecord = { tenantId: string; collection: string; id: string; data: Record<string, unknown> };
+type StoredRecord = { collection: string; id: string; data: Record<string, unknown> };
 const records = new Map<string, StoredRecord>();
 const key = (collection: string, id: string) => `${collection}:${id}`;
 const prisma = {
   appRecord: {
-    findMany: async ({ where }: { where?: { tenantId?: string; collection?: string | { in?: string[] } } } = {}) => {
+    findMany: async ({ where }: { where?: { collection?: string | { in?: string[] } } } = {}) => {
       const requested = where?.collection;
       const allowed = typeof requested === 'string' ? [requested] : requested?.in;
-      return [...records.values()].filter((record) => (!where?.tenantId || record.tenantId === where.tenantId) && (!allowed || allowed.includes(record.collection)));
+      return [...records.values()].filter((record) => !allowed || allowed.includes(record.collection));
     },
-    findUnique: async ({ where }: { where: { tenantId_collection_id: { tenantId: string; collection: string; id: string } } }) => {
-      const { collection, id } = where.tenantId_collection_id;
+    findUnique: async ({ where }: { where: { collection_id: { collection: string; id: string } } }) => {
+      const { collection, id } = where.collection_id;
       return records.get(key(collection, id)) || null;
     },
-    update: async ({ where, data }: { where: { tenantId_collection_id: { tenantId: string; collection: string; id: string } }; data: { data: Record<string, unknown> } }) => {
-      const { collection, id } = where.tenantId_collection_id;
+    update: async ({ where, data }: { where: { collection_id: { collection: string; id: string } }; data: { data: Record<string, unknown> } }) => {
+      const { collection, id } = where.collection_id;
       const record = records.get(key(collection, id));
       if (!record) throw new Error('record not found');
       const updated = { ...record, data: data.data };
       records.set(key(collection, id), updated);
       return updated;
     },
-  },
-  tenantMembership: {
-    findUnique: async () => ({ id: 'membership-avery', tenantId: 'default', userId: 'uid-avery', email: 'avery@example.com' }),
   },
 };
 
@@ -41,16 +38,16 @@ describe('self-service profile API', () => {
   beforeEach(() => {
     records.clear();
     records.set(key('users', 'user-avery'), {
-      tenantId: 'default', collection: 'users', id: 'user-avery',
+      collection: 'users', id: 'user-avery',
       data: { id: 'user-avery', name: 'Avery Broker', email: 'avery@example.com', roleId: 'claims', roleIds: ['claims'], roleName: 'Claims Specialist', department: 'Claims', status: 'Active', customPermissions: [] },
     });
     records.set(key('users', 'user-other'), {
-      tenantId: 'default', collection: 'users', id: 'user-other',
+      collection: 'users', id: 'user-other',
       data: { id: 'user-other', name: 'Other User', email: 'other@example.com', roleId: 'claims', status: 'Active' },
     });
-    records.set(key('roles', 'claims'), { tenantId: 'default', collection: 'roles', id: 'claims', data: { id: 'claims', name: 'Claims Specialist', permissions: ['read_claims'] } });
-    records.set(key('role_audit_logs', 'self-event'), { tenantId: 'default', collection: 'role_audit_logs', id: 'self-event', data: { id: 'self-event', timestamp: '2026-01-01T10:00:00.000Z', user: 'avery@example.com', role: 'Claims Specialist', module: 'Claims', resourceId: 'claim-1', action: 'Claim Viewed', status: 'Success' } });
-    records.set(key('role_audit_logs', 'other-event'), { tenantId: 'default', collection: 'role_audit_logs', id: 'other-event', data: { id: 'other-event', timestamp: '2026-01-01T11:00:00.000Z', user: 'other@example.com', role: 'Claims Specialist', module: 'Claims', resourceId: 'claim-2', action: 'Claim Viewed', status: 'Success' } });
+    records.set(key('roles', 'claims'), { collection: 'roles', id: 'claims', data: { id: 'claims', name: 'Claims Specialist', permissions: ['read_claims'] } });
+    records.set(key('role_audit_logs', 'self-event'), { collection: 'role_audit_logs', id: 'self-event', data: { id: 'self-event', timestamp: '2026-01-01T10:00:00.000Z', user: 'avery@example.com', role: 'Claims Specialist', module: 'Claims', resourceId: 'claim-1', action: 'Claim Viewed', status: 'Success' } });
+    records.set(key('role_audit_logs', 'other-event'), { collection: 'role_audit_logs', id: 'other-event', data: { id: 'other-event', timestamp: '2026-01-01T11:00:00.000Z', user: 'other@example.com', role: 'Claims Specialist', module: 'Claims', resourceId: 'claim-2', action: 'Claim Viewed', status: 'Success' } });
   });
 
   const api = async (path: string, method: 'GET' | 'PATCH', body?: Record<string, unknown>) => {

@@ -9,33 +9,12 @@ datasource db {
 }
 
 model AppRecord {
-  tenantId   String
   collection String
   id         String
   data       Json
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@id([tenantId, collection, id])
-  @@index([tenantId, collection])
-}
-
-model Tenant {
-  id        String             @id
-  name      String
-  slug      String             @unique
-  createdAt DateTime           @default(now())
-  updatedAt DateTime           @updatedAt
-  members   TenantMembership[]
-  records   AppRecord[]
-}
-
-model TenantMembership {
-  id        String   @id @default(cuid())
-  tenantId  String
-  userId    String?  @unique
-  email     String   @unique
-  createdAt DateTime @default(now())
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  @@id([collection, id])
+  @@index([collection])
 }

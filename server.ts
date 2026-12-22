@@ -5,6 +5,8 @@ import dotenv from 'dotenv';
 import { prisma } from './src/prisma';
 import { createRecordRouter } from './src/api/recordRoutes';
 import { createSupabaseAuthMiddleware } from './src/api/auth';
+import type { AuthenticatedRequest } from './src/api/auth';
+import { INITIAL_ROLES } from './src/mockData';
 
 dotenv.config();
 
@@ -135,6 +137,50 @@ async function configureServer() {
     prisma,
     verifyAccessToken,
   }));
+  app.post('/api/auth/invite', requireSupabaseAuth, async (req, res) => {
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    if (!serviceRoleKey) return res.status(503).json({ error: 'Team invitations are not configured. Set SUPABASE_SERVICE_ROLE_KEY on the server.' });
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+    try {
+      const identity = (req as AuthenticatedRequest).authUser;
+      const [userRecords, roleRecords] = await Promise.all([
+        prisma.appRecord.findMany({ where: { collection: 'users' } }),
+        prisma.appRecord.findMany({ where: { collection: 'roles' } }),
+      ]);
+      const actor = userRecords.find(({ data }) => data && typeof data === 'object' && 'email' in data
+        && typeof data.email === 'string' && data.email.trim().toLowerCase() === (identity?.email || '').trim().toLowerCase());
+      if (actor && actor.data && typeof actor.data === 'object' && 'status' in actor.data && actor.data.status === 'Suspended') {
+        return res.status(403).json({ error: 'This SmartBroker account is suspended.' });
+      }
+      if (userRecords.length && !actor) return res.status(403).json({ error: 'This account is not provisioned in SmartBroker.' });
+      const actorData = actor?.data && typeof actor.data === 'object' ? actor.data as Record<string, unknown> : {};
+      const assignedIds = Array.isArray(actorData.roleIds)
+        ? actorData.roleIds.filter((value): value is string => typeof value === 'string')
+        : typeof actorData.roleId === 'string' ? [actorData.roleId] : [];
+      const permissions = Array.isArray(actorData.customPermissions) && actorData.customPermissions.length
+        ? actorData.customPermissions
+        : [
+          ...INITIAL_ROLES.filter((role) => assignedIds.includes(role.id)).flatMap((role) => role.permissions),
+          ...roleRecords.filter((role) => assignedIds.includes(role.id) && role.data && typeof role.data === 'object' && 'permissions' in role.data && Array.isArray(role.data.permissions))
+            .flatMap((role) => (role.data as { permissions: unknown[] }).permissions),
+        ];
+      if (userRecords.length && !permissions.includes('create_settings')) {
+        return res.status(403).json({ error: 'Your role does not allow team invitations.' });
+      }
+      const response = await fetch(`${supabaseUrl}/auth/v1/invite`, {
+        method: 'POST',
+        headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, data: {}, redirect_to: process.env.APP_URL || process.env.RENDER_EXTERNAL_URL }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) return res.status(response.status).json({ error: result.msg || result.message || 'Could not invite this user.' });
+      return res.json({ success: true });
+    } catch (error) {
+      console.error('Supabase invitation failed:', error);
+      return res.status(503).json({ error: 'Supabase invitation service is unavailable.' });
+    }
+  });
   app.use('/api/gemini', requireSupabaseAuth);
   app.use('/api/reminders/send', requireSupabaseAuth);
 

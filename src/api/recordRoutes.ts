@@ -7,7 +7,6 @@ import type { AuthenticatedRequest, AuthIdentity, VerifyAccessToken } from './au
 import { validateClaimEntry, validatePolicyEntry } from '../utils/workflowValidation';
 import { getCollectedPremium } from '../utils/policyFinancials';
 import { INITIAL_ROLES } from '../mockData';
-import { createTenantScopedPrisma, runWithTenant } from './tenantScope';
 type RecordDatabase = PrismaClient;
 
 interface RecordRouterDependencies {
@@ -38,7 +37,7 @@ type AppAccess = {
   bootstrap: boolean;
   selfUser: Record<string, unknown> | null;
 };
-interface AppAccessRequest extends AuthenticatedRequest { appAccess?: AppAccess; tenantId?: string }
+interface AppAccessRequest extends AuthenticatedRequest { appAccess?: AppAccess }
 
 const permissionForCollection = (collection: string, action: 'read' | 'create' | 'update' | 'delete'): string | null => {
   const base: Record<string, string> = {
@@ -53,191 +52,86 @@ const permissionForCollection = (collection: string, action: 'read' | 'create' |
 
 export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }: RecordRouterDependencies) {
   const router = Router();
-  const db = createTenantScopedPrisma(prisma);
 
   const requireAuth = createSupabaseAuthMiddleware(verifyAccessToken || verifyIdToken || (async () => { throw new Error('Token verification is not configured.'); }));
-
-  const requirePermission = (permission: string) => (req: Request, res: Response, next: NextFunction) => {
-    const access = (req as AppAccessRequest).appAccess;
-    if (access?.bootstrap || access?.permissions.has(permission)) return next();
-    return res.status(403).json({ code: 'PERMISSION_DENIED', error: `Your role does not allow ${permission.replace('_', ' ')}.` });
-  };
 
   const requireActiveAppAccount = async (req: Request, res: Response, next: NextFunction) => {
     const identity = (req as AuthenticatedRequest).authUser;
     if (!identity) return res.status(401).json({ error: 'Authentication is required.' });
     try {
-      const email = (identity.email || '').trim().toLowerCase();
-      let membership = await prisma.tenantMembership.findUnique({ where: { userId: identity.uid } });
-      if (!membership && email) {
-        membership = await prisma.tenantMembership.findUnique({ where: { email } });
-        if (membership && membership.userId && membership.userId !== identity.uid) {
-          return res.status(403).json({ code: 'ACCOUNT_NOT_PROVISIONED', error: 'This workspace invitation is already linked to another sign-in.' });
-        }
-        if (membership && !membership.userId) {
-          await prisma.tenantMembership.updateMany({ where: { id: membership.id, userId: null }, data: { userId: identity.uid } });
-          membership = await prisma.tenantMembership.findUnique({ where: { email } });
-          if (!membership || membership.userId !== identity.uid) {
-            return res.status(403).json({ code: 'ACCOUNT_NOT_PROVISIONED', error: 'This workspace invitation has already been accepted by another sign-in.' });
-          }
-        }
+      const [userRecords, roleRecords] = await Promise.all([
+        prisma.appRecord.findMany({ where: { collection: 'users' } }),
+        prisma.appRecord.findMany({ where: { collection: 'roles' } }),
+      ]);
+      const userRecord = userRecords.find((record) => isRecordData(record.data)
+        && typeof record.data.email === 'string'
+        && record.data.email.trim().toLowerCase() === (identity.email || '').trim().toLowerCase());
+
+      // A truly empty tenant may perform initial setup. Once team records exist, every
+      // authenticated identity must have an explicitly provisioned user record.
+      if (!userRecord && userRecords.length > 0) {
+        return res.status(403).json({ code: 'ACCOUNT_NOT_PROVISIONED', error: 'This account has not been invited to InsurePhelo.' });
       }
-
-      // Keep pre-migration users in the original tenant. The identity comes from
-      // Supabase, and only an exact verified email match can claim this membership.
-      if (!membership && email) {
-        const legacyUsers = await prisma.appRecord.findMany({ where: { tenantId: 'default', collection: 'users' } });
-        const legacyUser = legacyUsers.find((record) => isRecordData(record.data)
-          && typeof record.data.email === 'string'
-          && record.data.email.trim().toLowerCase() === email);
-        if (legacyUser) {
-          membership = await prisma.tenantMembership.create({
-            data: { tenantId: 'default', userId: identity.uid, email },
-          });
-        }
-      }
-
-      if (!membership) {
-        return res.status(403).json({ code: 'TENANT_REQUIRED', error: 'Create a workspace or accept an invitation to continue.' });
-      }
-      if (email && membership.email !== email) {
-        return res.status(403).json({ code: 'ACCOUNT_NOT_PROVISIONED', error: 'This verified sign-in email does not match the workspace invitation.' });
-      }
-
-      const appRequest = req as AppAccessRequest;
-      appRequest.tenantId = membership.tenantId;
-      return runWithTenant(membership.tenantId, async () => {
-        const [userRecords, roleRecords] = await Promise.all([
-          db.appRecord.findMany({ where: { collection: 'users' } }),
-          db.appRecord.findMany({ where: { collection: 'roles' } }),
-        ]);
-        const userRecord = userRecords.find((record) => isRecordData(record.data)
-          && typeof record.data.email === 'string'
-          && record.data.email.trim().toLowerCase() === email);
-        if (!userRecord) {
-          return res.status(403).json({ code: 'ACCOUNT_NOT_PROVISIONED', error: 'This account has not been invited to this InsurePhelo workspace.' });
-        }
-
-        const userData = userRecord.data as Record<string, unknown>;
-        if (userData.status === 'Suspended') {
-          return res.status(403).json({ code: 'ACCOUNT_DISABLED', error: 'This InsurePhelo account is suspended. Contact your administrator.' });
-        }
-
-        const rolesById = new Map<string, { id: string; data: unknown }>(
-          INITIAL_ROLES.map((role) => [role.id, { id: role.id, data: role }]),
-        );
-        for (const role of roleRecords) rolesById.set(role.id, role);
-        const roleIds = Array.isArray(userData.roleIds)
-          ? userData.roleIds.filter((value): value is string => typeof value === 'string')
-          : typeof userData.roleId === 'string' && userData.roleId ? [userData.roleId] : [];
-        const assignedPermissions = [...rolesById.values()]
-          .flatMap((role) => roleIds.includes(role.id) && isRecordData(role.data) && Array.isArray(role.data.permissions) ? role.data.permissions : [])
-          .filter((permission): permission is string => typeof permission === 'string');
-        const customPermissions = Array.isArray(userData.customPermissions)
-          ? userData.customPermissions.filter((permission): permission is string => typeof permission === 'string')
-          : [];
-
-        if (userData.status === 'Pending Invite') {
-          await db.appRecord.update({
-            where: { collection_id: { collection: 'users', id: userRecord.id } },
-            data: { data: { ...userData, status: 'Active', inviteAcceptedAt: new Date().toISOString() } },
-          });
-          userData.status = 'Active';
-        }
-
-        appRequest.appAccess = {
-          userId: userRecord.id,
-          email: identity.email || identity.uid,
-          roleIds,
-          permissions: new Set(customPermissions.length ? customPermissions : assignedPermissions),
-          bootstrap: false,
-          selfUser: userData,
-        };
+      if (!userRecord) {
+        (req as AppAccessRequest).appAccess = { email: identity.email || identity.uid, roleIds: [], permissions: new Set(), bootstrap: true, selfUser: null };
         return next();
-      });
+      }
+
+      const userData = userRecord.data as Record<string, unknown>;
+      if (userData.status === 'Suspended') {
+        return res.status(403).json({ code: 'ACCOUNT_DISABLED', error: 'This InsurePhelo account is suspended. Contact your administrator.' });
+      }
+
+      // Keep built-in roles available when a tenant has only persisted custom roles.
+      // Persisted versions win so edits to built-in permission sets take effect.
+      const rolesById = new Map<string, { id: string; data: unknown }>(
+        INITIAL_ROLES.map((role) => [role.id, { id: role.id, data: role }]),
+      );
+      for (const role of roleRecords) rolesById.set(role.id, role);
+      const roles = [...rolesById.values()];
+      const roleIds = Array.isArray(userData.roleIds)
+        ? userData.roleIds.filter((value): value is string => typeof value === 'string')
+        : typeof userData.roleId === 'string' && userData.roleId ? [userData.roleId] : [];
+      const assignedPermissions = roles
+        .flatMap((record) => {
+          if (!roleIds.includes(record.id) || !isRecordData(record.data)) return [];
+          return Array.isArray(record.data.permissions) ? record.data.permissions : [];
+        })
+        .filter((permission): permission is string => typeof permission === 'string');
+      const customPermissions = Array.isArray(userData.customPermissions)
+        ? userData.customPermissions.filter((permission): permission is string => typeof permission === 'string')
+        : [];
+
+      // A successful Supabase session proves the invitee controls this email. Their
+      // first authenticated app request completes acceptance and activates the account.
+      if (userData.status === 'Pending Invite') {
+        await prisma.appRecord.update({
+          where: { collection_id: { collection: 'users', id: userRecord.id } },
+          data: { data: { ...userData, status: 'Active', inviteAcceptedAt: new Date().toISOString() } },
+        });
+        userData.status = 'Active';
+      }
+
+      (req as AppAccessRequest).appAccess = {
+        userId: userRecord.id,
+        email: identity.email || identity.uid,
+        roleIds,
+        permissions: new Set(customPermissions.length ? customPermissions : assignedPermissions),
+        bootstrap: false,
+        selfUser: userData,
+      };
+      return next();
     } catch (error) {
       console.error('Failed to resolve InsurePhelo account access:', error);
       return res.status(503).json({ error: 'Unable to verify your InsurePhelo access right now.' });
     }
   };
 
-  router.post('/api/tenants', requireAuth, async (req, res) => {
-    const identity = (req as AuthenticatedRequest).authUser;
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const email = (identity?.email || '').trim().toLowerCase();
-    if (!identity || !email) return res.status(400).json({ error: 'A verified email address is required to create a workspace.' });
-    if (name.length < 2 || name.length > 80) return res.status(400).json({ error: 'Workspace name must be between 2 and 80 characters.' });
-
-    try {
-      const existing = await prisma.tenantMembership.findFirst({ where: { OR: [{ userId: identity.uid }, { email }] } });
-      if (existing) return res.status(409).json({ code: 'TENANT_ALREADY_ASSIGNED', error: 'This account already belongs to a workspace. Ask its administrator to invite you there.' });
-
-      const tenantId = randomUUID();
-      const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'workspace';
-      const slug = `${slugBase}-${tenantId.slice(0, 8)}`;
-      const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 80) : '';
-      await prisma.$transaction(async (tx) => {
-        await tx.tenant.create({ data: { id: tenantId, name, slug } });
-        await tx.tenantMembership.create({ data: { tenantId, userId: identity.uid, email } });
-        await tx.appRecord.create({
-          data: {
-            tenantId,
-            collection: 'users',
-            id: identity.uid,
-            data: {
-              id: identity.uid,
-              name: displayName || email.split('@')[0],
-              email,
-              roleId: 'role-admin',
-              roleIds: ['role-admin'],
-              roleName: 'Broker Admin',
-              department: 'Administration',
-              status: 'Active',
-              lastActive: 'Just now',
-            },
-          },
-        });
-      });
-      return res.status(201).json({ success: true, tenant: { id: tenantId, name, slug } });
-    } catch (error) {
-      console.error('Failed to create InsurePhelo workspace:', error);
-      return res.status(500).json({ error: 'Could not create the workspace. Please try again.' });
-    }
-  });
-
-  router.post('/api/auth/invite', requireAuth, requireActiveAppAccount, requirePermission('create_settings'), async (req, res) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const supabaseUrl = process.env.SUPABASE_URL;
-    if (!serviceRoleKey || !supabaseUrl) return res.status(503).json({ error: 'Team invitations are not configured on the server.' });
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
-
-    try {
-      const tenantId = (req as AppAccessRequest).tenantId;
-      if (!tenantId) return res.status(403).json({ error: 'A workspace is required to invite users.' });
-      const membership = await prisma.tenantMembership.findUnique({ where: { email } });
-      if (membership && membership.tenantId !== tenantId) {
-        return res.status(409).json({ error: 'This email already belongs to another workspace.' });
-      }
-      if (membership?.userId) return res.status(409).json({ error: 'This user is already a workspace member.' });
-
-      const pendingMembership = membership || await prisma.tenantMembership.create({ data: { tenantId, email } });
-      const response = await fetch(`${supabaseUrl}/auth/v1/invite`, {
-        method: 'POST',
-        headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, data: { tenantId }, redirect_to: process.env.APP_URL || process.env.RENDER_EXTERNAL_URL }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (!membership) await prisma.tenantMembership.delete({ where: { id: pendingMembership.id } }).catch(() => undefined);
-        return res.status(response.status).json({ error: result.msg || result.message || 'Could not invite this user.' });
-      }
-      return res.json({ success: true });
-    } catch (error) {
-      console.error('Supabase workspace invitation failed:', error);
-      return res.status(503).json({ error: 'The workspace invitation service is unavailable.' });
-    }
-  });
+  const requirePermission = (permission: string) => (req: Request, res: Response, next: NextFunction) => {
+    const access = (req as AppAccessRequest).appAccess;
+    if (access?.bootstrap || access?.permissions.has(permission)) return next();
+    return res.status(403).json({ code: 'PERMISSION_DENIED', error: `Your role does not allow ${permission.replace('_', ' ')}.` });
+  };
 
   const requireCollectionPermission = (action: 'create' | 'update' | 'delete') => (req: Request, res: Response, next: NextFunction) => {
     const collection = req.params.collection || '';
@@ -249,14 +143,14 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
   const recordAudit = async (identity: AuthIdentity | undefined, module: string, resourceId: string, action: string, status: 'Success' | 'Failed') => {
     if (!identity || module === 'Audit Trail' || module === 'Team' || /role assignment|user roles assigned|role members assigned/i.test(action)) return;
     try {
-      const accessRecords = await db.appRecord.findMany({ where: { collection: { in: ['users', 'roles'] } } });
+      const accessRecords = await prisma.appRecord.findMany({ where: { collection: { in: ['users', 'roles'] } } });
       const actor = accessRecords.find((record) => record.collection === 'users' && isRecordData(record.data) && typeof record.data.email === 'string' && record.data.email.toLowerCase() === (identity.email || '').toLowerCase());
       const actorData = isRecordData(actor?.data) ? actor.data : {};
       const assignedIds = Array.isArray(actorData.roleIds) ? actorData.roleIds.filter((value): value is string => typeof value === 'string') : typeof actorData.roleId === 'string' ? [actorData.roleId] : [];
       const roleNames = accessRecords.filter((record) => record.collection === 'roles' && assignedIds.includes(record.id) && isRecordData(record.data)).map((record) => String((record.data as Record<string, unknown>).name || '')).filter(Boolean);
       const role = typeof actorData.roleName === 'string' && actorData.roleName ? actorData.roleName : roleNames.join(', ') || 'Unassigned';
       const id = randomUUID();
-      await db.appRecord.create({
+      await prisma.appRecord.create({
         data: {
           collection: 'role_audit_logs', id,
           data: { id, timestamp: new Date().toISOString(), user: identity.email || identity.uid, role, module, resourceId, action, status },
@@ -298,7 +192,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
       }
 
       try {
-        const records = await db.appRecord.findMany({
+        const records = await prisma.appRecord.findMany({
           where: { collection: 'tax_rate_history' },
           orderBy: { createdAt: 'desc' },
         });
@@ -395,7 +289,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
           : identity.email || identity.uid;
 
       try {
-        const result = await db.$transaction(async (tx: any) => {
+        const result = await prisma.$transaction(async (tx) => {
           const settingsRecords = await tx.appRecord.findMany({
             where: { collection: 'tax_settings' },
           });
@@ -546,10 +440,10 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
     if (!name || name.length > 80) return res.status(400).json({ error: 'Enter a name between 1 and 80 characters.' });
     try {
       const where = { collection_id: { collection: 'users', id: access.userId } };
-      const existing = await db.appRecord.findUnique({ where });
+      const existing = await prisma.appRecord.findUnique({ where });
       if (!existing || !isRecordData(existing.data)) return res.status(404).json({ error: 'Profile not found.' });
       const updated = { ...existing.data, name };
-      await db.appRecord.update({ where, data: { data: updated } });
+      await prisma.appRecord.update({ where, data: { data: updated } });
       return res.json({ success: true, name });
     } catch (error) {
       console.error('Failed to update current user profile:', error);
@@ -561,7 +455,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
     const identity = (req as AuthenticatedRequest).authUser;
     if (!identity?.email) return res.json([]);
     try {
-      const records = await db.appRecord.findMany({ where: { collection: 'role_audit_logs' }, orderBy: { createdAt: 'desc' } });
+      const records = await prisma.appRecord.findMany({ where: { collection: 'role_audit_logs' }, orderBy: { createdAt: 'desc' } });
       const entries = records
         .map((record) => record.data)
         .filter((entry) => isRecordData(entry)
@@ -578,7 +472,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
 
   router.get('/api/audit', requireAuth, requireActiveAppAccount, requirePermission('read_settings'), async (_req, res) => {
     try {
-      const records = await db.appRecord.findMany({ where: { collection: 'role_audit_logs' }, orderBy: { createdAt: 'desc' } });
+      const records = await prisma.appRecord.findMany({ where: { collection: 'role_audit_logs' }, orderBy: { createdAt: 'desc' } });
       const entries = records.map((record) => record.data).filter((entry) => {
         if (!isRecordData(entry) || typeof entry.action !== 'string') return true;
         return entry.module !== 'Team' && !/role assignment|user roles assigned|role members assigned/i.test(entry.action);
@@ -593,7 +487,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
   router.get('/api/records', requireAuth, requireActiveAppAccount, async (req, res) => {
     try {
       const access = (req as AppAccessRequest).appAccess;
-      const storedRecords = await db.appRecord.findMany({
+      const storedRecords = await prisma.appRecord.findMany({
         where: { collection: { in: [...DATABASE_COLLECTIONS] } },
         orderBy: [{ collection: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
       });
@@ -660,7 +554,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
     }
 
     try {
-      const imported = await db.appRecord.createMany({ data: importData, skipDuplicates: true });
+      const imported = await prisma.appRecord.createMany({ data: importData, skipDuplicates: true });
       for (const record of importData) await recordAudit(identity, moduleForCollection[record.collection] || 'System', record.id, 'Record Imported', 'Success');
       return res.json({ created: imported.count, skipped: importData.length - imported.count });
     } catch (error) {
@@ -692,7 +586,7 @@ export function createRecordRouter({ prisma, verifyAccessToken, verifyIdToken }:
 
     try {
       const where = { collection_id: { collection, id } };
-      const existing = await db.appRecord.findUnique({ where });
+      const existing = await prisma.appRecord.findUnique({ where });
 
 if (collection === 'tax_settings') {
   const incomingData = req.body as Record<string, unknown>;
@@ -735,7 +629,7 @@ if (collection === 'tax_settings') {
           await recordAudit(identity, 'Policies', id, 'Policy Save Rejected: Missing Number', 'Failed');
           return res.status(400).json({ error: 'Policy number is required.' });
         }
-        const policies = await db.appRecord.findMany({ where: { collection: 'policies' } });
+        const policies = await prisma.appRecord.findMany({ where: { collection: 'policies' } });
         const duplicate = policies.some((record) => {
           if (record.id === id || !isRecordData(record.data)) return false;
           return typeof record.data.policyNumber === 'string' && record.data.policyNumber.trim().toLowerCase() === policyNumber.toLowerCase();
@@ -748,10 +642,10 @@ if (collection === 'tax_settings') {
         if (!existing) {
           const clientId = typeof mergedRecordData.clientId === 'string' ? mergedRecordData.clientId : '';
           const client = clientId
-            ? await db.appRecord.findUnique({ where: { collection_id: { collection: 'clients', id: clientId } } })
+            ? await prisma.appRecord.findUnique({ where: { collection_id: { collection: 'clients', id: clientId } } })
             : null;
           const insurerName = typeof mergedRecordData.insuranceCompany === 'string' ? mergedRecordData.insuranceCompany : '';
-          const insurers = await db.appRecord.findMany({ where: { collection: 'insurance_companies' } });
+          const insurers = await prisma.appRecord.findMany({ where: { collection: 'insurance_companies' } });
           const insurerIsActive = insurers.some((record) => isRecordData(record.data) && record.data.name === insurerName && record.data.status === 'Active');
           const numeric = (value: unknown) => typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(/,/g, '')) : Number.NaN;
           const errors = validatePolicyEntry({
@@ -775,8 +669,8 @@ if (collection === 'tax_settings') {
         const clientId = typeof mergedRecordData.clientId === 'string' ? mergedRecordData.clientId : '';
         const policyId = typeof mergedRecordData.policyId === 'string' ? mergedRecordData.policyId : '';
         const [client, policy] = await Promise.all([
-          clientId ? db.appRecord.findUnique({ where: { collection_id: { collection: 'clients', id: clientId } } }) : null,
-          policyId ? db.appRecord.findUnique({ where: { collection_id: { collection: 'policies', id: policyId } } }) : null,
+          clientId ? prisma.appRecord.findUnique({ where: { collection_id: { collection: 'clients', id: clientId } } }) : null,
+          policyId ? prisma.appRecord.findUnique({ where: { collection_id: { collection: 'policies', id: policyId } } }) : null,
         ]);
         const policyData = isRecordData(policy?.data) ? policy.data : {};
         const numeric = (value: unknown) => typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(/,/g, '')) : Number.NaN;
@@ -785,7 +679,7 @@ if (collection === 'tax_settings') {
           await recordAudit(identity, 'Claims', id, 'Claim Save Rejected: Missing Number', 'Failed');
           return res.status(400).json({ error: 'Claim number is required.' });
         }
-        const claims = await db.appRecord.findMany({ where: { collection: 'claims' } });
+        const claims = await prisma.appRecord.findMany({ where: { collection: 'claims' } });
         if (claims.some((record) => record.id !== id && isRecordData(record.data) && typeof record.data.claimNumber === 'string' && record.data.claimNumber.trim().toLowerCase() === claimNumber.toLowerCase())) {
           await recordAudit(identity, 'Claims', id, 'Claim Save Rejected: Duplicate Number', 'Failed');
           return res.status(409).json({ error: 'Claim number already exists.' });
@@ -824,7 +718,7 @@ if (collection === 'tax_settings') {
         if (previousStatus === 'Pending Invite' && mergedRecordData.status === 'Active') {
           return res.status(400).json({ error: 'Pending invitations are activated only after the invitee signs in.' });
         }
-        const users = await db.appRecord.findMany({ where: { collection: 'users' } });
+        const users = await prisma.appRecord.findMany({ where: { collection: 'users' } });
         if (users.some((record) => record.id !== id && isRecordData(record.data) && typeof record.data.email === 'string' && record.data.email.trim().toLowerCase() === email.toLowerCase())) {
           return res.status(409).json({ error: 'An account with this email already exists.' });
         }
@@ -832,7 +726,7 @@ if (collection === 'tax_settings') {
           ? mergedRecordData.roleIds.filter((value): value is string => typeof value === 'string')
           : typeof mergedRecordData.roleId === 'string' && mergedRecordData.roleId ? [mergedRecordData.roleId] : [];
         if (!existing && !assignedRoleIds.length) return res.status(400).json({ error: 'Assign at least one permission set to this account.' });
-        const storedRoles = await db.appRecord.findMany({ where: { collection: 'roles' } });
+        const storedRoles = await prisma.appRecord.findMany({ where: { collection: 'roles' } });
         const validRoleIds = new Set([...INITIAL_ROLES.map((role) => role.id), ...storedRoles.map((role) => role.id)]);
         if (assignedRoleIds.some((roleId) => !validRoleIds.has(roleId))) {
           return res.status(400).json({ error: 'One or more assigned permission sets no longer exist. Refresh the page and try again.' });
@@ -842,14 +736,14 @@ if (collection === 'tax_settings') {
       if (collection === 'roles') {
         const roleName = typeof mergedRecordData.name === 'string' ? mergedRecordData.name.trim() : '';
         if (!roleName) return res.status(400).json({ error: 'A role name is required.' });
-        const storedRoles = await db.appRecord.findMany({ where: { collection: 'roles' } });
+        const storedRoles = await prisma.appRecord.findMany({ where: { collection: 'roles' } });
         if ([...INITIAL_ROLES, ...storedRoles.filter((role) => !INITIAL_ROLES.some((initial) => initial.id === role.id)).map((role) => role.data)]
           .some((role) => isRecordData(role) && role.name?.toString().trim().toLowerCase() === roleName.toLowerCase() && role.id !== id)) {
           return res.status(409).json({ error: 'A role with this name already exists.' });
         }
       }
 
-      const record = await db.appRecord.upsert({
+      const record = await prisma.appRecord.upsert({
         where,
         create: { collection, id, data: incoming },
         update: { data: mergedData },
@@ -888,18 +782,9 @@ if (collection === 'tax_settings') {
       return res.status(404).json({ error: 'Unknown record collection.' });
     }
     try {
-      const deletedRecord = collection === 'users'
-        ? await db.appRecord.findUnique({ where: { collection_id: { collection: 'users', id } } })
-        : null;
-      await db.appRecord.deleteMany({ where: { collection, id } });
+      await prisma.appRecord.deleteMany({ where: { collection, id } });
       const entityName = collection === 'roles' ? 'Role' : collection === 'users' ? 'User' : collection.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
       await recordAudit(identity, moduleForCollection[collection] || 'System', id, `${entityName} Deleted`, 'Success');
-      if (collection === 'users') {
-        const email = isRecordData(deletedRecord?.data) && typeof deletedRecord.data.email === 'string'
-          ? deletedRecord.data.email.trim().toLowerCase()
-          : '';
-        if (email) await prisma.tenantMembership.deleteMany({ where: { tenantId: (req as AppAccessRequest).tenantId, email } });
-      }
       return res.status(204).end();
     } catch (error) {
       await recordAudit(identity, moduleForCollection[req.params.collection] || 'System', req.params.id, 'Delete Failed', 'Failed');
@@ -910,7 +795,7 @@ if (collection === 'tax_settings') {
 
   router.get('/api/support/reminders', requireAuth, requireActiveAppAccount, async (_req, res) => {
     try {
-      const records = await db.appRecord.findMany({ where: { collection: 'reminders' } });
+      const records = await prisma.appRecord.findMany({ where: { collection: 'reminders' } });
       const reminders = records
         .filter((record) => isRecordData(record.data))
         .map((record) => {
@@ -943,13 +828,13 @@ if (collection === 'tax_settings') {
     const identity = (req as AuthenticatedRequest).authUser;
     try {
       const where = { collection_id: { collection: 'reminders', id: req.params.id } };
-      const existing = await db.appRecord.findUnique({ where });
+      const existing = await prisma.appRecord.findUnique({ where });
       if (!existing || !isRecordData(existing.data)) {
         await recordAudit(identity, 'Reminders', req.params.id, 'Reminder Not Found', 'Failed');
         return res.status(404).json({ error: 'Reminder not found.' });
       }
       const data = { ...existing.data, read: true };
-      await db.appRecord.update({ where, data: { data } });
+      await prisma.appRecord.update({ where, data: { data } });
       await recordAudit(identity, 'Reminders', req.params.id, 'Reminder Marked Read', 'Success');
       return res.json({ success: true });
     } catch (error) {
@@ -970,7 +855,7 @@ if (collection === 'tax_settings') {
 
     try {
       const id = randomUUID();
-      await db.appRecord.create({
+      await prisma.appRecord.create({
         data: {
           collection: 'support_feedback',
           id,

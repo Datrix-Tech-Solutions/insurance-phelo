@@ -47,7 +47,7 @@ export interface SaveTaxRateResult {
 
 export class AccountAccessError extends Error {
   constructor(
-    readonly code: 'ACCOUNT_DISABLED' | 'ACCOUNT_NOT_PROVISIONED' | 'TENANT_REQUIRED',
+    readonly code: 'ACCOUNT_DISABLED' | 'ACCOUNT_NOT_PROVISIONED',
     message: string,
   ) {
     super(message);
@@ -118,16 +118,13 @@ async function requestDatabase<T>(
 
     if (
       errorCode === 'ACCOUNT_DISABLED' ||
-      errorCode === 'ACCOUNT_NOT_PROVISIONED' ||
-      errorCode === 'TENANT_REQUIRED'
+      errorCode === 'ACCOUNT_NOT_PROVISIONED'
     ) {
       throw new AccountAccessError(
         errorCode,
         errorCode === 'ACCOUNT_DISABLED'
           ? 'This InsurePhelo account is suspended. Contact your administrator.'
-          : errorCode === 'TENANT_REQUIRED'
-            ? 'Create an InsurePhelo workspace or accept a workspace invitation to continue.'
-            : 'This account has not been invited to InsurePhelo. Contact your administrator.',
+          : 'This account has not been invited to InsurePhelo. Contact your administrator.',
       );
     }
 
