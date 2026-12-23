@@ -8,7 +8,7 @@ export function runWithTenant<T>(tenantId: string, callback: () => T): T {
 }
 
 export function currentTenantId(): string | undefined {
-  return tenantStorage.getStore();
+  return tenantStorage.getStore() || 'default';
 }
 
 /**

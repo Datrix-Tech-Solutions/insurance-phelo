@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Mail, Lock, ArrowRight, CheckCircle2, Eye, EyeOff } from 'lucide-react';
-import { auth, signInWithEmailAndPassword, createAccountWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserSessionPersistence } from '../supabase';
+import { auth, signInWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserSessionPersistence } from '../supabase';
 import { apiUrl } from '../apiUrl';
 import { SmartBrokerLogo } from './SmartBrokerLogo';
 
@@ -11,7 +11,6 @@ export const LoginView: React.FC = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [isResetMode, setIsResetMode] = useState(false);
-  const [isSignUpMode, setIsSignUpMode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -25,15 +24,6 @@ export const LoginView: React.FC = () => {
         await sendPasswordResetEmail(auth, email);
         setMessage('Password reset email sent. Please check your inbox.');
         setIsResetMode(false);
-      } else if (isSignUpMode) {
-        const { data, error: signUpError } = await createAccountWithEmailAndPassword(auth, email, password);
-        if (signUpError) throw signUpError;
-        if (data.session) {
-          setMessage('Account created. Set up your brokerage workspace to continue.');
-        } else {
-          setMessage('Account created. Confirm your email, then sign in to set up your workspace.');
-          setIsSignUpMode(false);
-        }
       } else {
         await setPersistence(auth, browserSessionPersistence);
         const { error: supabaseSignInError } = await signInWithEmailAndPassword(auth, email, password);
@@ -63,7 +53,7 @@ export const LoginView: React.FC = () => {
           <SmartBrokerLogo size="lg" />
         </div>
         <p className="mt-2 text-sm text-slate-600">
-          {isResetMode ? 'Reset your password' : isSignUpMode ? 'Create your insurance workspace account' : 'Sign in to your insurance workspace'}
+          {isResetMode ? 'Reset your password' : 'Sign in to your insurance workspace'}
         </p>
       </div>
 
@@ -131,9 +121,8 @@ export const LoginView: React.FC = () => {
               <div className="text-sm">
                 <button
                   type="button"
-                    onClick={() => {
+                  onClick={() => {
                     setIsResetMode(!isResetMode);
-                      setIsSignUpMode(false);
                     setError('');
                     setMessage('');
                   }}
@@ -142,9 +131,6 @@ export const LoginView: React.FC = () => {
                   {isResetMode ? 'Back to sign in' : 'Forgot your password?'}
                 </button>
               </div>
-              {!isResetMode && <button type="button" onClick={() => { setIsSignUpMode(!isSignUpMode); setError(''); setMessage(''); }} className="text-sm font-semibold text-[#087a56] hover:text-[#065f46]">
-                {isSignUpMode ? 'Already have an account?' : 'Create workspace account'}
-              </button>}
             </div>
 
             {error && (
@@ -166,7 +152,7 @@ export const LoginView: React.FC = () => {
                 disabled={loading}
                 className="w-full flex justify-center py-3 px-4 border border-transparent rounded-xl shadow-sm shadow-emerald-900/15 text-sm font-semibold text-white bg-gradient-to-r from-[#0e9f6e] to-[#087a56] hover:from-[#0b8e63] hover:to-[#06664a] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e9f6e] disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
-                {loading ? 'Processing...' : (isResetMode ? 'Send reset link' : isSignUpMode ? 'Create account' : 'Sign in')}
+                {loading ? 'Processing...' : (isResetMode ? 'Send reset link' : 'Sign in')}
                 {!loading && <ArrowRight className="ml-2 w-4 h-4" />}
               </button>
             </div>
