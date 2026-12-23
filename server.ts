@@ -174,8 +174,8 @@ async function configureServer() {
         body: JSON.stringify({
           email,
           data: {},
-          redirect_to: (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL)
-            ? `${(process.env.APP_URL || process.env.RENDER_EXTERNAL_URL)!.replace(/\/+$/, '')}/invite/accept`
+          redirect_to: (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || (process.env.VERCEL_ENV === 'production' ? 'https://insurance-phelo.vercel.app' : undefined))
+            ? `${(process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || 'https://insurance-phelo.vercel.app').replace(/\/+$/, '')}/invite/accept`
             : undefined,
         }),
       });
