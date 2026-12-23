@@ -69,6 +69,9 @@ export const signInWithEmailAndPassword = (_auth: typeof auth, email: string, pa
 export const sendPasswordResetEmail = (_auth: typeof auth, email: string) =>
   supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` });
 
+export const setAccountPassword = (password: string) =>
+  supabase.auth.updateUser({ password });
+
 export const signOut = (_auth: typeof auth) => supabase.auth.signOut();
 export async function refreshAccessToken(): Promise<string> {
   const { data, error } = await supabase.auth.refreshSession();

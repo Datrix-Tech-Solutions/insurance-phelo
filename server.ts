@@ -171,7 +171,13 @@ async function configureServer() {
       const response = await fetch(`${supabaseUrl}/auth/v1/invite`, {
         method: 'POST',
         headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, data: {}, redirect_to: process.env.APP_URL || process.env.RENDER_EXTERNAL_URL }),
+        body: JSON.stringify({
+          email,
+          data: {},
+          redirect_to: (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL)
+            ? `${(process.env.APP_URL || process.env.RENDER_EXTERNAL_URL)!.replace(/\/+$/, '')}/invite/accept`
+            : undefined,
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) return res.status(response.status).json({ error: result.msg || result.message || 'Could not invite this user.' });

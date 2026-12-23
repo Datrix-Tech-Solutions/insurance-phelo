@@ -13,6 +13,7 @@ declare global {
 import { AccountAccessError, getDatabaseRecords, saveToDb } from './database';
 import { auth, onAuthStateChanged, signOut, type AuthUser as User } from './supabase';
 import { LoginView } from './components/LoginView';
+import { InviteAcceptanceView } from './components/InviteAcceptanceView';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { Preloader } from './components/Preloader';
@@ -109,6 +110,11 @@ const ACTIVE_TAB_STORAGE_KEY = 'smartbroker.activeTab';
 const ACTIVE_CONFIGURATION_MODULE_STORAGE_KEY = 'smartbroker.activeConfigurationModule';
 
 export default function App() {
+  if (window.location.pathname === '/invite/accept') return <InviteAcceptanceView />;
+  return <MainApp />;
+}
+
+function MainApp() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [accountAccessError, setAccountAccessError] = useState<AccountAccessError | null>(null);
